@@ -15,25 +15,23 @@
     cd ..
 ```
 
-3. Download the GRID-seq test data
+3. Add the GRID-seq reads
+
+    The test dataset used in the protocol (`gridseq.test10M.raw.fq.gz`, formerly at `http://fugenome.ucsd.edu/gridseq/datasets/`) is no longer online, and no copy of it is available. Link your own GRID-seq reads (gzipped *FASTQ*) as `data/test.fq.gz`:
 ```
     mkdir data && cd data
-    wget -v http://fugenome.ucsd.edu/gridseq/datasets/gridseq.test10M.raw.fq.gz
-    ln -s gridseq.test10M.raw.fq.gz test.fq.gz
+    ln -s /path/to/your/gridseq.fq.gz test.fq.gz
     cd ..
 ```
 
 4. Setup *conda* environment and install required packages
 ```
-    conda create -n grid python=3.6
-    source activate grid
-    conda install -c bioconda bwa samtools cutadapt numpy scipy h5py pandas pysam
-    conda install snakemake
+    conda create -n grid -c conda-forge -c bioconda bwa samtools cutadapt numpy pandas pysam h5py snakemake
 ```
 
 5. Run the pipeline
 ```
-    source activate grid
-    snakemake -s Snakefile.py
+    conda activate grid
+    snakemake -s Snakefile.py --cores all
 ```
 

@@ -16,6 +16,33 @@ from concurrent.futures import ProcessPoolExecutor
 from itertools import islice, chain, starmap
 
 
+def split_frame(df, n):
+    '''
+        Split a DataFrame into n blocks of rows, as np.array_split(df, n) did before pandas 3.
+    '''
+    return [df.iloc[idx] for idx in np.array_split(np.arange(len(df)), n)]
+
+
+def require_h5(hf, *paths):
+    '''
+        Stop with a clear message if a dataset written by an earlier GridTools step is missing.
+    '''
+    for path in paths:
+        if path not in hf:
+            step = 'matefq' if path.startswith('/linker') else 'evaluate'
+            sys.exit(
+                "GridTools.py: error: '{0}' has no {1}. Run 'GridTools.py {2} -o {0} ...' first; "
+                "matefq, evaluate and the later steps must all use the same HDF5 file.".format(
+                    hf.filename, path, step)
+            )
+
+
+def str_width(values, minimum):
+    '''
+        Width of a fixed-size string field: the longest value, but at least the 1.x default.
+    '''
+    return max([minimum] + [len(v) for v in values])
+
 
 class GridLinker(object):
     '''
@@ -47,6 +74,10 @@ class GridLinker(object):
                     llen = read.reference_length
                     rlen = read.query_alignment_start
                     dlen = read.query_length-read.query_alignment_end
+                    nlen = max(rlen, llen, dlen) + 1
+                    if nlen > len(self._stats['sizes']):    # reads of 100 nt or longer
+                        self._stats['sizes'] = np.vstack((self._stats['sizes'],
+                            np.zeros((nlen - len(self._stats['sizes']), 3), dtype=int)))
                     self._stats['sizes'][[rlen, llen, dlen], [0,1,2]] += 1
 
                     if llen == lenl:
@@ -92,7 +123,7 @@ class GridLinker(object):
 
 
     def tohdf5(self):
-        with h5py.File(self.h5file, libver='latest') as hf:
+        with h5py.File(self.h5file, 'a', libver='latest') as hf:
             h5path = '/linker/stats'
 
             if h5path in hf: del hf[h5path]
@@ -235,14 +266,27 @@ class GridGenome(object):
                 for gtf in tbx.fetch(parser=pysam.asGTF()):                                 # pylint: disable=maybe-no-member
                     if gtf.feature == 'gene':
                         xgene[gtf.gene_id] = (gtf.contig, gtf.start, gtf.end, gtf.strand, gtf.gene_id)
+            xgene = list(xgene.values())
             self._data['dfgene'] = pd.DataFrame(
-                np.array(list(xgene.values()), dtype=[
-                    ('Chrom', 'S10'), ('Start', 'i4'), ('End', 'i4'), 
-                    ('Strand', 'S1'), ('GeneID', 'S30')]
+                np.array(xgene, dtype=[
+                    ('Chrom', 'S{}'.format(str_width((x[0] for x in xgene), 10))), ('Start', 'i4'), ('End', 'i4'), 
+                    ('Strand', 'S1'), ('GeneID', 'S{}'.format(str_width((x[4] for x in xgene), 30)))]
                 )
             )
 
         return self._data['dfgene']
+
+
+    @property
+    def wchrom(self):
+        '''width of chromosome names (at least 10, as in GridTools 1.x)'''
+        return str_width(chain(self.dfchrom.Chrom, self.dfgene.Chrom), 10)
+
+
+    @property
+    def wgene(self):
+        '''width of gene IDs (at least 30, as in GridTools 1.x)'''
+        return str_width(self.dfgene.GeneID, 30)
 
 
     def itermate(self):
@@ -292,7 +336,7 @@ class GridGenome(object):
 
     def _group_by_bins(self, dfx):
         df = dfx.assign(
-            Bin = lambda df: df.dpos // (self.bink*1000) * 1000,
+            Bin = lambda df: df.dpos // (self.bink*1000) * (self.bink*1000),
             xtype = lambda x: np.where(x.dchrom == x.rchrom, b'cis', b'trans')
         ).groupby(['dchrom', 'Bin', 'xtype']).size().reset_index().rename(
             columns={0:'reads'}
@@ -334,7 +378,7 @@ class GridGenome(object):
         dfy = pd.merge(
             self.dfgene[['GeneID', 'Chrom', 'Start', 'End', 'Strand']],
             dfx.assign(
-                Bin = lambda df: df.dpos // (self.bink*1000) * 1000
+                Bin = lambda df: df.dpos // (self.bink*1000) * (self.bink*1000)
             ).groupby(['GeneID', 'dchrom', 'Bin']).size().reset_index().rename(columns={0:'reads'})
         )
 
@@ -346,22 +390,25 @@ class GridGenome(object):
             store the read mate in dataframe
         '''
 
+        sc = 'S{}'.format(self.wchrom)
+        sg = 'S{}'.format(self.wgene)
+
         dfdna = []; dfmate = []; dfrscope = []; dfgbmtx = []
         for mlist in self.iterchunk(self.itermate(), 1000000):
             df = pd.DataFrame(
                 np.array(list(mlist), dtype=[
                 ('seqid', 'S50'), 
-                ('rchrom', 'S10'), ('rpos', 'i4'), ('rstrand', 'S1'),
-                ('dchrom', 'S10'), ('dpos', 'i4'), ('dstrand', 'S1')])
+                ('rchrom', sc), ('rpos', 'i4'), ('rstrand', 'S1'),
+                ('dchrom', sc), ('dpos', 'i4'), ('dstrand', 'S1')])
             )
 
-            dflist = np.array_split(df, os.cpu_count()*3, axis=0)
+            dflist = split_frame(df, os.cpu_count()*3)
             with ProcessPoolExecutor() as pool:
                 dfdna.append(pool.map(self._group_by_bins, dflist))
                 dfm = pd.concat(pool.map(self._join_by_range, dflist))
                 dfmate.append(dfm)
 
-                dmlist = np.array_split(dfm, os.cpu_count()*3, axis=0)
+                dmlist = split_frame(dfm, os.cpu_count()*3)
                 dfrscope.append(pool.map(self._group_by_gscope, dmlist))
                 dfgbmtx.append(pool.map(self._group_by_genebins, dmlist))
 
@@ -379,27 +426,28 @@ class GridGenome(object):
         ).sort_values(by='RPK', ascending=False).drop(columns=['dreads'])
         
 
-        with h5py.File(self.h5file, libver='latest') as hf:
+        with h5py.File(self.h5file, 'a', libver='latest') as hf:
             h5path = '/genome'
             if h5path in hf: del hf[h5path]
             hfg = hf.create_group(h5path)
+            hfg.attrs['bin_unit'] = 'bp'    # Bin = bin start in bp; GridTools 1.1 stored bin index * 1000
 
             hfg.create_dataset('data/DNA.reads', compression='lzf', 
-                data = dfdna.to_records(index=False).astype(
-                    [('Chrom', 'S10'), ('Bin', 'i4'), ('xtype', 'S5'), ('reads', 'i4')]
+                data = dfdna.rename(columns={'dchrom':'Chrom'}).to_records(index=False).astype(
+                    [('Chrom', sc), ('Bin', 'i4'), ('xtype', 'S5'), ('reads', 'i4')]
                 )
             )
 
             hfg.create_dataset('data/RNA.scope', compression='lzf', 
                 data = dfrscope.to_records(index=False).astype(
-                    [('GeneID', 'S30'), ('Chrom', 'S10'), ('Start', 'i4'), ('End', 'i4'), ('Strand', 'S1'), 
+                    [('GeneID', sg), ('Chrom', sc), ('Start', 'i4'), ('End', 'i4'), ('Strand', 'S1'), 
                     ('Scope', 'i1'), ('reads', 'i4')]
                 )
             )
 
             hfg.create_dataset('data/RNA.exprs', compression='lzf', 
                 data = dfrexprs.to_records(index=False).astype(
-                    [('GeneID', 'S30'), ('Chrom', 'S10'), ('Start', 'i4'), ('End', 'i4'), ('Strand', 'S1'), 
+                    [('GeneID', sg), ('Chrom', sc), ('Start', 'i4'), ('End', 'i4'), ('Strand', 'S1'), 
                     ('reads', 'i4'), ('RPK', 'f4'), ('TPM', 'f4'), ('dRPK', 'f4')]
                 )
             )
@@ -408,9 +456,9 @@ class GridGenome(object):
                 data = dfmate.to_records(index=False).astype(
                     [
                         ('seqid', 'S100'), 
-                        ('rchrom', 'S10'), ('rpos', 'i4'), ('rstrand', 'S1'),
-                        ('dchrom', 'S10'), ('dpos', 'i4'), ('dstrand', 'S1'),
-                        ('GeneID', 'S30')
+                        ('rchrom', sc), ('rpos', 'i4'), ('rstrand', 'S1'),
+                        ('dchrom', sc), ('dpos', 'i4'), ('dstrand', 'S1'),
+                        ('GeneID', sg)
                     ]
                 )
             )
@@ -418,8 +466,8 @@ class GridGenome(object):
             hfg.create_dataset('data/matrix', compression='lzf', 
                 data = dfgbmtx.to_records(index=False).astype(
                     [
-                        ('GeneID', 'S30'), ('Chrom', 'S10'), ('Start', 'i4'), ('End', 'i4'), ('Strand', 'S1'),
-                        ('dchrom', 'S10'), ('Bin', 'i4'), ('reads', 'i4')
+                        ('GeneID', sg), ('Chrom', sc), ('Start', 'i4'), ('End', 'i4'), ('Strand', 'S1'),
+                        ('dchrom', sc), ('Bin', 'i4'), ('reads', 'i4')
                     ]
                 )
             )
@@ -431,13 +479,13 @@ class GridGenome(object):
 
             hfg.create_dataset('files/chrom', compression='lzf', 
                 data = self.dfchrom.to_records(index=False).astype(
-                    [('Chrom', 'S10'), ('Size', 'i4')]
+                    [('Chrom', sc), ('Size', 'i4')]
                 )
             )
 
             hfg.create_dataset('files/gene', compression='lzf', 
                 data = self.dfgene.to_records(index=False).astype(
-                    [('Chrom', 'S10'), ('Start', 'i4'), ('End', 'i4'), ('Strand', 'S1'), ('GeneID', 'S30')]
+                    [('Chrom', sc), ('Start', 'i4'), ('End', 'i4'), ('Strand', 'S1'), ('GeneID', sg)]
                 )
             )
                     
@@ -453,8 +501,12 @@ class GridInfo(object):
         self._data = {}
 
         with h5py.File(self.h5file, 'r') as hf:
+            require_h5(hf, '/genome/stats/bink', '/genome/stats/winm', '/genome/files/chrom', '/genome/files/gene')
+            self._wchrom = hf['/genome/files/chrom'].dtype['Chrom'].itemsize
             self._bink = np.array(hf['/genome/stats/bink'])
             self._winm = np.array(hf['/genome/stats/winm'])
+            # files from GridTools 1.1 store Bin as bin index * 1000; convert it to the bin start in bp
+            self._binscale = 1 if hf['/genome'].attrs.get('bin_unit') == 'bp' else int(self._bink)
             self._dfchrom = pd.DataFrame(
                 np.array(hf['/genome/files/chrom'])
             )
@@ -507,6 +559,7 @@ class GridInfo(object):
 
 
     def _kpcc(self, npa, kbins, kfold=2, nrep=10):
+        npa = np.array(npa)     # writable copy: _bpcc shuffles it in place (pandas 3 arrays are read-only)
         df = pd.DataFrame(np.array([
             (bink, i, self._bpcc(npa, bink, kfold)) for bink in kbins for i in range(nrep)
         ], dtype=[('BinK', 'i2'), ('Repeat', 'i2'), ('PCC', 'f2')]))
@@ -543,11 +596,12 @@ class GridInfo(object):
 
             df = pd.DataFrame({
                 'Chrom': np.repeat(df.Chrom.values, df.nBin.values),
-                'Bin': np.concatenate([np.arange(n)*1000 for n in df.nBin.values])
+                'Bin': np.concatenate([np.arange(n)*(self.bink*1000) for n in df.nBin.values])
             })
 
             with h5py.File(self.h5file, 'r') as hf:
                 dfdna = pd.DataFrame(np.array(hf['/genome/data/DNA.reads']))
+            dfdna['Bin'] = dfdna.Bin * self._binscale
 
             df = pd.merge(
                 df, dfdna.set_index(['Chrom', 'Bin', 'xtype'])['reads'].unstack('xtype', fill_value=0).reset_index(),
@@ -609,6 +663,7 @@ class GridInfo(object):
         if 'rawmtx' not in self._data:
             with h5py.File(self.h5file, 'r') as hf:
                 df=pd.DataFrame(np.array(hf['/genome/data/matrix']))
+            df['Bin'] = df.Bin * self._binscale
             
             mainchroms = self.dfchrom.Chrom[self.dfchrom.main].values
             self._data['rawmtx'] = df[df.dchrom.isin(mainchroms)]
@@ -645,15 +700,14 @@ class GridInfo(object):
 
     
     def iterMatrix(self, geneids, zerobin=True, chunks=1):
-        mlist = []; i = 0
+        mlist = []
         for g in geneids:
-            i += 1
-            if i % chunks:
-                mlist.append(self.v4c(g, zerobin))
-            else:
+            mlist.append(self.v4c(g, zerobin))
+            if len(mlist) >= chunks:
                 yield mlist
                 mlist = []
-        yield mlist
+        if mlist:
+            yield mlist
 
 
     @property
@@ -671,10 +725,11 @@ class GridInfo(object):
             df = pd.read_csv(self.ebedfile, sep='\t', header=None, 
                 usecols=[0,1,2], names=['Chrom', 'Start', 'End']
             ).assign(
-                EID = lambda x: x.Chrom.str.cat([map(str, x.Start), map(str, x.End)], sep=':')
+                EID = lambda x: x.Chrom.astype(str).str.cat([x.Start.astype(str), x.End.astype(str)], sep=':')
             )
-            df.Chrom = df.Chrom.values.astype('S10')
-            df.EID = df.EID.values.astype('S20')
+            # chromosome names as stored by evaluate; element IDs in full (1.x cut them at 20 characters)
+            df.Chrom = df.Chrom.to_numpy(dtype=str).astype('S{}'.format(self._wchrom))
+            df.EID = df.EID.to_numpy(dtype=str).astype('S')
 
             self._data['dfebed'] = df
         return self._data['dfebed']
@@ -727,7 +782,10 @@ class GridInfo(object):
             with ProcessPoolExecutor() as pool:
                 dfmod.append(pool.map(self._join_by_range, mlist))
         
-        dfmod = pd.concat(chain(*dfmod))
+        dfmod = [df for df in chain(*dfmod) if df is not None]
+        if not dfmod:   # no gene passed the cutoffs, or no element overlaps a bin
+            return pd.DataFrame(columns=['GeneID', 'EID', 'XType', 'V', 'G', 'Z'])
+        dfmod = pd.concat(dfmod)
 
         return dfmod
 
@@ -743,7 +801,7 @@ if __name__ == '__main__':
     pargs = argparse.ArgumentParser(
         description='Tools for processing and evaluation of GRID-seq library.'
     )
-    pargs.add_argument('--version', action='version', version='Version: %(prog)s 1.2')
+    pargs.add_argument('--version', action='version', version='Version: %(prog)s 1.3')
     subpargs = pargs.add_subparsers(dest='cmd')
     
     pargs_mate = subpargs.add_parser('matefq', help='parse bamfile to RNA/DNA mate fastq.')
@@ -815,13 +873,13 @@ if __name__ == '__main__':
 
         if args.exprs:
             dfexpr = grid.dfGeneExprs[['GeneID', 'reads', 'TPM', 'RPK', 'dRPK']].assign(
-                GeneID = lambda df: df.GeneID.values.astype('U30')
+                GeneID = lambda df: df.GeneID.values.astype(str)
             )
             dfexpr.to_csv(args.exprs, header=True, index=False, sep='\t', float_format='%.3f')
         
         if args.scope:
             dfscope = grid.dfGeneScope[['GeneID', 'Scope', 'reads']].assign(
-                GeneID = lambda df: df.GeneID.values.astype('U30')
+                GeneID = lambda df: df.GeneID.values.astype(str)
             )
             dfscope.to_csv(args.scope, header=True, index=False, sep='\t', float_format='%.3f')
 
@@ -830,7 +888,7 @@ if __name__ == '__main__':
         grid = GridInfo(args.hdf5)
 
         df = grid.dfBinValues.assign(
-            Chrom = lambda df: df.Chrom.values.astype('U10')
+            Chrom = lambda df: df.Chrom.values.astype(str)
         )
    
         print(df.to_csv(header=True, index=False, sep='\t', float_format='%.3f'))
@@ -841,23 +899,31 @@ if __name__ == '__main__':
 
         gids = grid.hitGeneID(args.rpk, args.drpk)
 
+        header = True   # one header line for the whole table
         for df in grid.iterMatrix(gids, chunks=10):
             df = pd.concat(df).assign(
-                GeneID = lambda df: df.GeneID.values.astype('U30'),
-                Chrom = lambda df: df.Chrom.values.astype('U10')
+                GeneID = lambda df: df.GeneID.values.astype(str),
+                Chrom = lambda df: df.Chrom.values.astype(str)
             )
 
-            print(df.to_csv(header=True, index=False, sep='\t', float_format='%.3f'))
+            sys.stdout.write(df.to_csv(header=header, index=False, sep='\t', float_format='%.3f'))
+            header = False
+
+        if header:      # no gene passed the cutoffs
+            print('GeneID\tChrom\tBin\tV')
 
 
     elif args.cmd == 'model':
+        if not os.path.isfile(args.elebed):
+            pargs_model.error("BED file of regulatory elements not found: '{}'".format(args.elebed))
+
         grid = GridInfo(args.hdf5)
         grid.ebedfile = args.elebed
 
         df = grid.model(args.rpk, args.drpk)
-        df.GeneID = df.GeneID.values.astype('U30')
-        df.EID = df.EID.values.astype('U50')
-        df.XType = df.XType.values.astype('U5')
+        df.GeneID = df.GeneID.values.astype(str)
+        df.EID = df.EID.values.astype(str)
+        df.XType = df.XType.values.astype(str)
 
         df = df[df.Z >= args.zscore]
 
@@ -870,6 +936,7 @@ if __name__ == '__main__':
 
         with h5py.File(args.hdf5, 'r') as hf:
             if args.counts:
+                require_h5(hf, '/linker/stats/counts', '/genome/stats/counts')
                 dfl = pd.DataFrame(np.array(hf.get('/linker/stats/counts')))
                 dfg = pd.DataFrame(np.array(hf.get('/genome/stats/counts')))
 
@@ -879,6 +946,7 @@ if __name__ == '__main__':
                 df.to_csv(args.prefix + '.counts.txt', header=False, index=False, sep='\t', float_format='%i')
 
             if args.bases:
+                require_h5(hf, '/linker/stats/bases', '/linker/stats/quals')
                 df = pd.DataFrame(np.array(hf.get('/linker/stats/bases')))
                 df.columns = list('ACGTN')
                 df['qual'] = np.array(hf.get('/linker/stats/quals'))
@@ -887,6 +955,7 @@ if __name__ == '__main__':
                 df.to_csv(args.prefix + '.bases.txt', header=True, index=False, sep='\t', float_format='%i')
 
             if args.lengths:
+                require_h5(hf, '/linker/stats/sizes')
                 df = pd.DataFrame(np.array(hf.get('/linker/stats/sizes')))
                 df.columns = ['RNA', 'linker', 'DNA']
                 df['length'] = df.index
@@ -897,7 +966,7 @@ if __name__ == '__main__':
                 # kbins = [1,10,100,1000,10000]
                 kbins = [1, 2, 4, 6, 8, 10, 20, 40, 60, 80, 100, 1000]
                 df = grid.getResolution(kbins)
-                df.Chrom = df.Chrom.values.astype('U10')
+                df.Chrom = df.Chrom.values.astype(str)
                 df.columns = ['Chrom']+[str(k)+'K' for k in kbins]
                 df.to_csv(args.prefix + '.resolution.txt', header=True, index=False, sep='\t', float_format='%.3f')
 

@@ -109,7 +109,8 @@ rule index_genome:
 rule align_genome:
     """Step 157b: Align read pairs to the genome, filter unambiguously mapped reads"""
     input:
-        fq = os.path.join(outDir, "{sample}.mate.fq.gz")
+        fq = os.path.join(outDir, "{sample}.mate.fq.gz"),
+        genomeidx = genomeIdx + ".bwt"
     output:
         rbam = os.path.join(outDir, "mapped/{sample}.mate.srt.bam"),
         mbam = os.path.join(outDir, "mapped/{sample}.mate.mrk.bam")
@@ -156,15 +157,19 @@ rule QC_alignment:
         """
         cp {input.h5} {output.h5}
         GridTools.py evaluate -k {params.bink} -m {params.winm} -g {input.gtf} -o {input.h5} {input.mbam}
+        touch {output.h5}
         """
+# The steps below read {sample}.h5 after evaluate has updated it, so they also
+# take {sample}.bak.h5 as input: it is complete only once evaluate has finished.
 
 rule QC_stats:
     """Step 159"""
     input:
         h5 = os.path.join(outDir, "hdf/{sample}.h5"),
+        evaluated = os.path.join(outDir, "hdf/{sample}.bak.h5")
     output:
         base = os.path.join(outDir, "qcStats/{sample}.stats.bases.txt"),
-        count = os.path.join(outDir, "qcStats/{sample}.stats.counts.txt"),
+        counts = os.path.join(outDir, "qcStats/{sample}.stats.counts.txt"),
         length = os.path.join(outDir, "qcStats/{sample}.stats.lengths.txt"),
         resolution = os.path.join(outDir, "qcStats/{sample}.stats.resolution.txt")
     params:
@@ -178,6 +183,7 @@ rule quantify_RNA:
     """Step 160"""
     input:
         h5 = os.path.join(outDir, "hdf/{sample}.h5"),
+        evaluated = os.path.join(outDir, "hdf/{sample}.bak.h5")
     output:
         exprs = os.path.join(outDir, "RNA/{sample}.gene_exprs.txt"), 
         scope = os.path.join(outDir, "RNA/{sample}.gene_scope.txt")
@@ -190,6 +196,7 @@ rule quantify_DNA:
     """Step 161"""
     input:
         h5 = os.path.join(outDir, "hdf/{sample}.h5"),
+        evaluated = os.path.join(outDir, "hdf/{sample}.bak.h5")
     output:
         dna = os.path.join(outDir, "DNA/{sample}.dna.txt.gz"), 
     shell:
@@ -201,6 +208,7 @@ rule quantify_matrix:
     """Step 162"""
     input:
         h5 = os.path.join(outDir, "hdf/{sample}.h5"),
+        evaluated = os.path.join(outDir, "hdf/{sample}.bak.h5")
     output:
         mtx = os.path.join(outDir, "matrix/{sample}.matrix.gz")
     params:
