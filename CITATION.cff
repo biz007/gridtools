@@ -1,0 +1,44 @@
+cff-version: 1.2.0
+message: "If you use GridTools, please cite the GRID-seq protocol paper below."
+title: GridTools
+abstract: "Tools for analyzing GRID-seq data, which capture RNA–chromatin interactions genome-wide."
+type: software
+authors:
+  - family-names: Zhou
+    given-names: Bing
+    orcid: "https://orcid.org/0000-0003-2846-1813"
+  - family-names: Zhou
+    given-names: Yu
+    orcid: "https://orcid.org/0000-0002-2102-9377"
+repository-code: "https://github.com/biz007/gridtools"
+license: MIT
+preferred-citation:
+  type: article
+  title: "GRID-seq for comprehensive analysis of global RNA–chromatin interactions"
+  authors:
+    - family-names: Zhou
+      given-names: Bing
+      orcid: "https://orcid.org/0000-0003-2846-1813"
+    - family-names: Li
+      given-names: Xiao
+      orcid: "https://orcid.org/0000-0001-8527-4438"
+    - family-names: Luo
+      given-names: Daji
+      orcid: "https://orcid.org/0000-0002-8051-9624"
+    - family-names: Lim
+      given-names: Do-Hwan
+      orcid: "https://orcid.org/0000-0002-2054-1416"
+    - family-names: Zhou
+      given-names: Yu
+      orcid: "https://orcid.org/0000-0002-2102-9377"
+    - family-names: Fu
+      given-names: Xiang-Dong
+      orcid: "https://orcid.org/0000-0001-5499-8732"
+  journal: "Nature Protocols"
+  volume: 14
+  issue: 7
+  start: 2036
+  end: 2068
+  year: 2019
+  month: 7
+  doi: "10.1038/s41596-019-0172-4"
