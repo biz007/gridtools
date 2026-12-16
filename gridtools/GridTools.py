@@ -44,6 +44,19 @@ def str_width(values, minimum):
     return max([minimum] + [len(v) for v in values])
 
 
+def whole_number(value):
+    '''
+        argparse type: a whole number of at least 1.
+    '''
+    try:
+        number = int(value)
+    except ValueError:
+        number = 0
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a whole number of at least 1, not '{}'".format(value))
+    return number
+
+
 class GridLinker(object):
     '''
         Class for GRID-seq raw reads mapped to GRID-linker.
@@ -814,8 +827,8 @@ if __name__ == '__main__':
     pargs_eval = subpargs.add_parser('evaluate', help='evaluate the mates quality and quanitity from the bamfile mapped to the genome.')
     pargs_eval.add_argument('bam', help='BAM file mapped to the genome.')
     pargs_eval.add_argument('-o', '--hdf5', required=True, help='update the hdf5 file.')
-    pargs_eval.add_argument('-k', '--bink', default=10, type=int, help='bin size (kb) of the genome.')
-    pargs_eval.add_argument('-m', '--winm', default=10, type=int, help='moving bins for smoothing.')
+    pargs_eval.add_argument('-k', '--bink', default=10, type=whole_number, help='bin size (kb) of the genome, a whole number of at least 1.')
+    pargs_eval.add_argument('-m', '--winm', default=10, type=whole_number, help='moving bins for smoothing, a whole number of at least 1.')
     pargs_eval.add_argument('-g', '--gtf', required=True, help='gene annotation in GTF format.')
 
 

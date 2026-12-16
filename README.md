@@ -64,8 +64,8 @@ arguments|option|description
 `bam`|required|*BAM* file mapped to the genome.
 `-o/--hdf5 HDF5`|required|update the *HDF5* file written by `matefq`.
 `-g/--gtf GTF`|required|gene annotation in *GTF* format.
-`-k/--bink BINK`|optional|bin size (kb) of the genome [default: 10 kb].
-`-m/--winm WINM`|optional|moving window for smoothing in bins [default: 10].
+`-k/--bink BINK`|optional|bin size (kb) of the genome, a whole number of at least 1 [default: 10 kb].
+`-m/--winm WINM`|optional|moving window for smoothing in bins, a whole number of at least 1 [default: 10].
 
 ## RNA
 ```
@@ -159,6 +159,7 @@ Version 1.3 runs with current *Python* and libraries, and fixes these bugs in ve
 - `model` prints element IDs in full; version 1.1 cut them at 20 characters.
 - Chromosome names longer than 10 characters and gene IDs longer than 30 characters are kept in full. Version 1.1 cut them short, which merged contigs such as `chr1_GL456210_random` and `chr1_GL456211_random`.
 - `matefq` accepts reads of 100 nt or longer.
+- `evaluate -k` (bin size) and `-m` (smoothing window) accept only whole numbers of at least 1. Version 1.1 also accepted 0 and negative values, and wrote results that the later steps could not use.
 - `stats`, `model` and the other commands stop with a clear message when an input file, or an HDF5 table written by an earlier step, is missing (issues #4 and #5).
 - `pipeline/Snakefile.py` runs with current Snakemake, aligns to the genome only after the genome index is built, and runs the QC and quantification steps only after `evaluate`.
 - `setup.py` works, so `pip install .` installs GridTools.
