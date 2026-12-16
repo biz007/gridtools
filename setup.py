@@ -2,35 +2,32 @@ from setuptools import setup
 
 
 def readme():
-    with open('README.rst') as fh:
+    with open('README.md') as fh:
         return fh.read()
 
 
 setup(
     name = 'GridTools',
-    version = '1.2',
+    version = '1.3',
     description = 'GRID-seq Analysis Toolkit',
     long_description = readme(),
+    long_description_content_type = 'text/markdown',
     classifiers=[
         'Development Status :: 4 - Beta',
         'License :: OSI Approved :: MIT License',
-        'Programming Language :: Python :: 3.6',
+        'Programming Language :: Python :: 3',
         'Topic :: Scientific/Engineering :: Bio-Informatics'
       ],
       keywords='GRID-seq, RNA–chromatin, RNA-DNA, interactome',
-      url='http://github.com/biz007/gridtools',
+      url='https://github.com/biz007/gridtools',
       author='Bing Zhou',
       author_email='bzhou.sd@gmail.com',
       license='MIT',
-      packages=['gridseq'],
+      python_requires='>=3.10',
       install_requires=[
-          'markdown', 'numpy', 'pandas', 'pysam', 'h5py'
+          'numpy>=1.23', 'pandas>=1.5', 'pysam>=0.21', 'h5py>=3.7'
       ],
-      test_suite='nose.collector',
-      tests_require=['nose', 'nose-cover3'],
-      entry_points={
-          'console_scripts': ['GridTools=gridtools.main:main'],
-      },
-      include_package_data=True,
+      packages=[],
+      scripts=['gridtools/GridTools.py'],
       zip_safe=False
 )
