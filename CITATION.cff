@@ -1,6 +1,7 @@
 cff-version: 1.2.0
 message: "If you use GridTools, please cite the GRID-seq protocol paper below."
 title: GridTools
+version: "1.3"
 abstract: "Tools for analyzing GRID-seq data, which capture RNA–chromatin interactions genome-wide."
 type: software
 authors:
